@@ -100,8 +100,8 @@ jobs:
           CONFIG_KSU_SAMSUNG_NO_PATCH_TEXT=y
           CONFIG_CFI_PERMISSIVE=y
           CONFIG_MODULE_FORCE_LOAD=y
-          # CONFIG_LTO_CLANG_FULL is not set
-          CONFIG_LTO_CLANG_THIN=y
+          CONFIG_LTO_CLANG_FULL=y
+          # CONFIG_LTO_CLANG_THIN is not set
           EOF
           cd kernel
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
@@ -116,14 +116,34 @@ jobs:
             CROSS_COMPILE_COMPAT=arm-linux-gnueabi- \
             Image
 
-      - name: Package AnyKernel3 (boot-only, slot-aware)
+      - name: Package AnyKernel3 (GKI v4 split_boot/flash_boot, preserves ramdisk 100%)
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3
-          cp kernel/out/arch/arm64/boot/Image ak3/
-          sed -i 's/do.devicecheck=1/do.devicecheck=0/' ak3/anykernel.sh
-          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' ak3/anykernel.sh
-          sed -i 's/IS_SLOT_DEVICE=0/IS_SLOT_DEVICE=1/' ak3/anykernel.sh
-          cd ak3 && rm -rf .git && zip -r9 "$GITHUB_WORKSPACE/Marble-OneUI-RTHook-AK3.zip" .
+          rm -rf ak3/.git ak3/ramdisk ak3/patch ak3/modules
+          cp kernel/out/arch/arm64/boot/Image ak3/Image
+          cat << 'EOF' > ak3/anykernel.sh
+          ### AnyKernel3 GKI Boot v4 Script (Marble OneUI)
+          properties() { '
+          kernel.string=[Re]Shinomiya 5.10.276 OneUI KSU-Next + SUSFS + RTHook
+          do.devicecheck=0
+          do.modules=0
+          do.systemless=0
+          do.cleanup=1
+          do.cleanuponabort=0
+          '; }
+
+          BLOCK=/dev/block/bootdevice/by-name/boot;
+          IS_SLOT_DEVICE=1;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+
+          . tools/ak3-core.sh;
+
+          split_boot;
+          flash_boot;
+          EOF
+          chmod 755 ak3/anykernel.sh
+          cd ak3 && zip -r9 "$GITHUB_WORKSPACE/Marble-OneUI-RTHook-AK3.zip" .
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
