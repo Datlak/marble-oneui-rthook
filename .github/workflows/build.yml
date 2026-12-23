@@ -16,10 +16,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev lld lz4 pahole python3 rsync zip zstd gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
 
-      - name: Clone [Re]Shinomiya 5.10-ksun (+ submodules) & Alchemist-LLVM
+      - name: Clone [Re]Shinomiya 5.10-ksun (+ submodules) & Alchemist-LLVM 23
         run: |
           git clone --depth=1 --recurse-submodules -b 5.10-ksun https://github.com/nekoshirro/platform_kernel_xiaomi_marble.git kernel
-          git clone --depth=1 https://github.com/nekoshirro/Alchemist-LLVM.git clang
+          mkdir -p clang
+          curl -fL "https://github.com/nekoshirro/Alchemist-LLVM/releases/download/lto-20261105/Alchemist-LLVM-23-20261105.tar.xz" -o clang.tar.xz
+          tar -xJf clang.tar.xz -C clang
+          rm -f clang.tar.xz
+          CLANG_BIN="$(dirname "$(find "$GITHUB_WORKSPACE/clang" -name llvm-ar -type f | head -n 1)")"
+          echo "CLANG_BIN=$CLANG_BIN"
+          echo "$CLANG_BIN" >> "$GITHUB_PATH"
+          "$CLANG_BIN/clang" --version
 
       - name: Patch __stack_chk_guard, MODVERSIONS CRC & vermagic checks
         run: |
@@ -61,7 +68,7 @@ jobs:
 
       - name: Configure Kernel (exact OneUI [Re]Shinomiya config + CFI_PERMISSIVE)
         run: |
-          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
+          which clang llvm-ar llvm-objcopy llvm-objdump ld.lld
           mkdir -p kernel/out
           if [ -f shinomiya.config ]; then
             cp shinomiya.config kernel/out/.config
@@ -95,7 +102,6 @@ jobs:
       - name: Compile Image
         working-directory: kernel
         run: |
-          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
           make -j"$(nproc --all)" O=out ARCH=arm64 \
             LLVM=1 LLVM_IAS=1 \
             CC="ccache clang" \
