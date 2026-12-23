@@ -69,6 +69,14 @@ jobs:
           assert old_mi in m, "check_modinfo block missing in module.c"
           m = m.replace(old_mi, new_mi, 1)
           mod_path.write_text(m)
+
+          cfi_path = root / "kernel" / "cfi.c"
+          c = cfi_path.read_text()
+          old_cfi = 'panic("CFI failure (target: %pS)\\n", ptr);'
+          new_cfi = 'WARN_RATELIMIT(1, "CFI failure (target: %pS) [permissive]\\n", ptr);'
+          assert old_cfi in c, "handle_cfi_failure panic missing in kernel/cfi.c"
+          c = c.replace(old_cfi, new_cfi, 1)
+          cfi_path.write_text(c)
           PY
 
       - name: Configure Kernel (exact OneUI [Re]Shinomiya config + CFI_PERMISSIVE)
@@ -98,7 +106,7 @@ jobs:
           CONFIG_KSU_SAMSUNG_RKP=y
           CONFIG_KSU_SAMSUNG_DEFEX=y
           CONFIG_KSU_SAMSUNG_NO_PATCH_TEXT=y
-          CONFIG_CFI_PERMISSIVE=y
+          # CONFIG_CFI_PERMISSIVE is not set
           CONFIG_MODULE_FORCE_LOAD=y
           CONFIG_LTO_CLANG_FULL=y
           # CONFIG_LTO_CLANG_THIN is not set
