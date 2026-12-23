@@ -1,0 +1,121 @@
+name: Build Marble 5.10 OneUI KSU-Next + RTHook
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repo (optional shinomiya.config)
+        uses: actions/checkout@v4
+
+      - name: Free runner disk & install build deps
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev lld lz4 pahole python3 rsync zip zstd gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - name: Clone [Re]Shinomiya 5.10-ksun (+ submodules) & Alchemist-LLVM
+        run: |
+          git clone --depth=1 --recurse-submodules -b 5.10-ksun https://github.com/nekoshirro/platform_kernel_xiaomi_marble.git kernel
+          git clone --depth=1 https://github.com/nekoshirro/Alchemist-LLVM.git clang
+
+      - name: Patch __stack_chk_guard, MODVERSIONS CRC & vermagic checks
+        run: |
+          python3 - << 'PY'
+          import pathlib
+          root = pathlib.Path("kernel")
+
+          panic_path = root / "kernel" / "panic.c"
+          p = panic_path.read_text()
+          if "EXPORT_SYMBOL(__stack_chk_guard);" not in p:
+              anchor = "EXPORT_SYMBOL(__stack_chk_fail);"
+              assert anchor in p, "anchor missing in panic.c"
+              p = p.replace(
+                  anchor,
+                  "__visible unsigned long __stack_chk_guard __ro_after_init = 0x595e9fbd94fda766UL;\n"
+                  "EXPORT_SYMBOL(__stack_chk_guard);\n"
+                  "EXPORT_SYMBOL(__stack_chk_fail);",
+                  1,
+              )
+              panic_path.write_text(p)
+
+          mod_path = root / "kernel" / "module.c"
+          m = mod_path.read_text()
+          old_bad = 'bad_version:\n\tpr_warn("%s: disagrees about version of symbol %s\\n",\n\t       info->name, symname);\n\treturn 0;\n}'
+          new_bad = 'bad_version:\n\tpr_warn("%s: disagrees about version of symbol %s (bypassed)\\n",\n\t       info->name, symname);\n\treturn 1;\n}'
+          assert old_bad in m, "bad_version missing in module.c"
+          m = m.replace(old_bad, new_bad, 1)
+
+          old_no_ver = '\t/* No versions at all?  modprobe --force does this. */\n\tif (versindex == 0)\n\t\treturn try_to_force_load(mod, symname) == 0;'
+          if old_no_ver in m:
+              m = m.replace(old_no_ver, '\tif (versindex == 0)\n\t\treturn 1;', 1)
+
+          old_mi = '\tif (!modmagic) {\n\t\terr = try_to_force_load(mod, "bad vermagic");\n\t\tif (err)\n\t\t\treturn err;\n\t} else if (!same_magic(modmagic, vermagic, info->index.vers)) {\n\t\tpr_err("%s: version magic \'%s\' should be \'%s\'\\n",\n\t\t       info->name, modmagic, vermagic);\n\t\treturn -ENOEXEC;\n\t}'
+          new_mi = '\tif (!modmagic) {\n\t\terr = 0;\n\t\tif (err)\n\t\t\treturn err;\n\t} else if (!same_magic(modmagic, vermagic, info->index.vers)) {\n\t\tpr_warn("%s: version magic \'%s\' != \'%s\' (bypassed)\\n",\n\t\t       info->name, modmagic, vermagic);\n\t}'
+          assert old_mi in m, "check_modinfo block missing in module.c"
+          m = m.replace(old_mi, new_mi, 1)
+          mod_path.write_text(m)
+          PY
+
+      - name: Configure Kernel (exact OneUI [Re]Shinomiya config + CFI_PERMISSIVE)
+        run: |
+          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
+          mkdir -p kernel/out
+          if [ -f shinomiya.config ]; then
+            cp shinomiya.config kernel/out/.config
+          else
+            cd kernel
+            make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
+            ARCH=arm64 ./scripts/kconfig/merge_config.sh -m -O out \
+              out/.config \
+              arch/arm64/configs/vendor/waipio_GKI.config \
+              arch/arm64/configs/vendor/marble_GKI.config \
+              arch/arm64/configs/vendor/extra.config
+            cd "$GITHUB_WORKSPACE"
+          fi
+          cat << 'EOF' >> kernel/out/.config
+          # CONFIG_PAGE_OWNER is not set
+          # CONFIG_PAGE_PINNER is not set
+          # CONFIG_ZRAM_DEF_COMP_LZ4 is not set
+          CONFIG_ZRAM_DEF_COMP_ZSTDN_O=y
+          CONFIG_KSU=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SAMSUNG_KDP=y
+          CONFIG_KSU_SAMSUNG_RKP=y
+          CONFIG_KSU_SAMSUNG_DEFEX=y
+          CONFIG_KSU_SAMSUNG_NO_PATCH_TEXT=y
+          CONFIG_CFI_PERMISSIVE=y
+          CONFIG_MODULE_FORCE_LOAD=y
+          EOF
+          cd kernel
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+
+      - name: Compile Image
+        working-directory: kernel
+        run: |
+          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
+          make -j"$(nproc --all)" O=out ARCH=arm64 \
+            LLVM=1 LLVM_IAS=1 \
+            CC="ccache clang" \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_COMPAT=arm-linux-gnueabi- \
+            Image
+
+      - name: Package AnyKernel3 (boot-only, slot-aware)
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3
+          cp kernel/out/arch/arm64/boot/Image ak3/
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/' ak3/anykernel.sh
+          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' ak3/anykernel.sh
+          sed -i 's/IS_SLOT_DEVICE=0/IS_SLOT_DEVICE=1/' ak3/anykernel.sh
+          cd ak3 && rm -rf .git && zip -r9 "$GITHUB_WORKSPACE/Marble-OneUI-RTHook-AK3.zip" .
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Marble-OneUI-RTHook-Kernel
+          path: |
+            Marble-OneUI-RTHook-AK3.zip
+            kernel/out/arch/arm64/boot/Image
