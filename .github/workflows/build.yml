@@ -115,14 +115,18 @@ jobs:
           CONFIG_MODULE_FORCE_LOAD=y
           CONFIG_LTO_CLANG_FULL=y
           # CONFIG_LTO_CLANG_THIN is not set
+          # CONFIG_DEBUG_INFO is not set
+          # CONFIG_DEBUG_INFO_DWARF4 is not set
           EOF
           cd kernel
+          ./scripts/config --file out/.config -d DEBUG_INFO -d DEBUG_INFO_DWARF4
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          grep -E "CONFIG_DEBUG_INFO|CONFIG_KSU=|CONFIG_KPM=|CONFIG_LTO_CLANG_FULL=" out/.config || true
 
       - name: Compile Image
         working-directory: kernel
         run: |
-          make -j"$(nproc --all)" O=out ARCH=arm64 \
+          nice -n 10 make -j"$(nproc --all)" O=out ARCH=arm64 \
             LLVM=1 LLVM_IAS=1 \
             CC="ccache clang" \
             CROSS_COMPILE=aarch64-linux-gnu- \
