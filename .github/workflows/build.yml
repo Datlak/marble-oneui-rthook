@@ -1,4 +1,4 @@
-name: Build Marble 5.10 OneUI KSU-Next + RTHook
+name: Build Marble 5.10 OneUI WaguriSU + RTHook
 
 on:
   workflow_dispatch:
@@ -21,9 +21,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev lld lz4 pahole python3 rsync zip zstd gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
 
-      - name: Clone [Re]Shinomiya 5.10-ksun (+ submodules) & Alchemist-LLVM 23
+      - name: Clone [Re]Shinomiya 17-5.10, integrate WaguriSU@main & Alchemist-LLVM 23
         run: |
-          git clone --depth=1 --recurse-submodules -b 5.10-ksun https://github.com/nekoshirro/platform_kernel_xiaomi_marble.git kernel
+          git clone --depth=1 -b 17-5.10 https://github.com/nekoshirro/platform_kernel_xiaomi_marble.git kernel
+          cd kernel
+          curl -LSs "https://raw.githubusercontent.com/tungtx57-pixel/WaguriSU/main/kernel/setup.sh" | bash -s main
+          echo "WaguriSU commits: $(git -C KernelSU rev-list --count HEAD)"
+          cd "$GITHUB_WORKSPACE"
           mkdir -p clang
           curl -fL "https://github.com/nekoshirro/Alchemist-LLVM/releases/download/lto-20261105/Alchemist-LLVM-23-20261105.tar.xz" -o clang.tar.xz
           tar -xJf clang.tar.xz -C clang
@@ -100,12 +104,13 @@ jobs:
           # CONFIG_PAGE_PINNER is not set
           # CONFIG_ZRAM_DEF_COMP_LZ4 is not set
           CONFIG_ZRAM_DEF_COMP_ZSTDN_O=y
+          CONFIG_KPROBES=y
           CONFIG_KSU=y
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KSU_SAMSUNG_KDP=y
-          CONFIG_KSU_SAMSUNG_RKP=y
-          CONFIG_KSU_SAMSUNG_DEFEX=y
-          CONFIG_KSU_SAMSUNG_NO_PATCH_TEXT=y
+          CONFIG_KSU_MANUAL_SU=y
+          CONFIG_KPM=y
+          CONFIG_UNAME_SPOOF=y
+          CONFIG_UNAME_SPOOF_RELEASE="5.10.209-android12-9-00001-g61301001-ab97364007"
+          CONFIG_UNAME_SPOOF_ALL_APPS=y
           # CONFIG_CFI_PERMISSIVE is not set
           CONFIG_MODULE_FORCE_LOAD=y
           CONFIG_LTO_CLANG_FULL=y
@@ -132,7 +137,7 @@ jobs:
           cat << 'EOF' > ak3/anykernel.sh
           ### AnyKernel3 GKI Boot v4 Script (Marble OneUI)
           properties() { '
-          kernel.string=[Re]Shinomiya 5.10.276 OneUI KSU-Next + SUSFS + RTHook
+          kernel.string=[Re]Shinomiya 5.10.276 OneUI WaguriSU + KPM + RTHook
           do.devicecheck=0
           do.modules=0
           do.systemless=0
@@ -151,12 +156,12 @@ jobs:
           flash_boot;
           EOF
           chmod 755 ak3/anykernel.sh
-          cd ak3 && zip -r9 "$GITHUB_WORKSPACE/Marble-OneUI-RTHook-AK3.zip" .
+          cd ak3 && zip -r9 "$GITHUB_WORKSPACE/Marble-OneUI-WaguriSU-RTHook-AK3.zip" .
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Marble-OneUI-RTHook-Kernel
+          name: Marble-OneUI-WaguriSU-RTHook-Kernel
           path: |
-            Marble-OneUI-RTHook-AK3.zip
+            Marble-OneUI-WaguriSU-RTHook-AK3.zip
             kernel/out/arch/arm64/boot/Image
