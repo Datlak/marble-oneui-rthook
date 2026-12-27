@@ -151,8 +151,6 @@ int __init kernelsu_init(void)
     susfs_init();
 #endif
 
-    ksu_module_blacklist_init();
-
     ksu_feature_init();
 
     ksu_supercalls_init();
@@ -164,8 +162,6 @@ int __init kernelsu_init(void)
     ksu_sulog_init();
 
     ksu_adb_root_init();
-
-    ksu_app_profile_init();
 
     ksu_selinux_hide_init();
 
