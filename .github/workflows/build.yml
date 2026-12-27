@@ -1,4 +1,4 @@
-name: Build Marble 5.10 OneUI WaguriSU + RTHook
+name: Build Marble 5.10 OneUI WaguriSU + SuSFS v2.4.0 + RTHook
 
 on:
   workflow_dispatch:
@@ -21,13 +21,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev lld lz4 pahole python3 rsync zip zstd gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
 
-      - name: Clone [Re]Shinomiya 17-5.10, integrate WaguriSU@main & Alchemist-LLVM 23
+      - name: Clone [Re]Shinomiya 5.10-ksun (SuSFS v2.4.0), integrate WaguriSU@main + SuSFS patch & Alchemist-LLVM 23
         run: |
-          git clone --depth=1 -b 17-5.10 https://github.com/nekoshirro/platform_kernel_xiaomi_marble.git kernel
-          cd kernel
-          curl -LSs "https://raw.githubusercontent.com/tungtx57-pixel/WaguriSU/main/kernel/setup.sh" | bash -s main
-          echo "WaguriSU commits: $(git -C KernelSU rev-list --count HEAD)"
-          cd "$GITHUB_WORKSPACE"
+          git clone --depth=1 -b 5.10-ksun https://github.com/nekoshirro/platform_kernel_xiaomi_marble.git kernel
+          rm -rf kernel/KernelSU-Next kernel/drivers/kernelsu
+          git clone -b main https://github.com/tungtx57-pixel/WaguriSU.git kernel/KernelSU
+          ln -sf ../KernelSU/kernel kernel/drivers/kernelsu
+          curl -fsSL "https://gitlab.com/simonpunk/susfs4ksu/-/raw/gki-android12-5.10/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" -o 10_enable_susfs_for_ksu.patch
+          python3 patch_waguri_susfs.py kernel/KernelSU 10_enable_susfs_for_ksu.patch
+          echo "WaguriSU commits: $(git -C kernel/KernelSU rev-list --count HEAD)"
           mkdir -p clang
           curl -fL "https://github.com/nekoshirro/Alchemist-LLVM/releases/download/lto-20261105/Alchemist-LLVM-23-20261105.tar.xz" -o clang.tar.xz
           tar -xJf clang.tar.xz -C clang
@@ -108,6 +110,17 @@ jobs:
           CONFIG_KSU=y
           CONFIG_KSU_MANUAL_SU=y
           CONFIG_KPM=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
+          CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
           CONFIG_UNAME_SPOOF=y
           CONFIG_UNAME_SPOOF_RELEASE="5.10.209-android12-9-00001-g61301001-ab97364007"
           CONFIG_UNAME_SPOOF_ALL_APPS=y
@@ -121,7 +134,7 @@ jobs:
           cd kernel
           ./scripts/config --file out/.config -d DEBUG_INFO -d DEBUG_INFO_DWARF4
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          grep -E "CONFIG_DEBUG_INFO|CONFIG_KSU=|CONFIG_KPM=|CONFIG_LTO_CLANG_FULL=" out/.config || true
+          grep -E "CONFIG_DEBUG_INFO|CONFIG_KSU=|CONFIG_KPM=|CONFIG_KSU_SUSFS|CONFIG_LTO_CLANG_FULL=" out/.config || true
 
       - name: Compile Image
         working-directory: kernel
@@ -141,7 +154,7 @@ jobs:
           cat << 'EOF' > ak3/anykernel.sh
           ### AnyKernel3 GKI Boot v4 Script (Marble OneUI)
           properties() { '
-          kernel.string=[Re]Shinomiya 5.10.276 OneUI WaguriSU + KPM + RTHook
+          kernel.string=[Re]Shinomiya 5.10.276 OneUI WaguriSU + SuSFS v2.4.0 + KPM + RTHook
           do.devicecheck=0
           do.modules=0
           do.systemless=0
@@ -160,12 +173,12 @@ jobs:
           flash_boot;
           EOF
           chmod 755 ak3/anykernel.sh
-          cd ak3 && zip -r9 "$GITHUB_WORKSPACE/Marble-OneUI-WaguriSU-RTHook-AK3.zip" .
+          cd ak3 && zip -r9 "$GITHUB_WORKSPACE/Marble-OneUI-WaguriSU-SuSFS-RTHook-AK3.zip" .
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Marble-OneUI-WaguriSU-RTHook-Kernel
+          name: Marble-OneUI-WaguriSU-SuSFS-RTHook-Kernel
           path: |
-            Marble-OneUI-WaguriSU-RTHook-AK3.zip
+            Marble-OneUI-WaguriSU-SuSFS-RTHook-AK3.zip
             kernel/out/arch/arm64/boot/Image
