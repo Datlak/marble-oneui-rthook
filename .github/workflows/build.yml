@@ -16,10 +16,25 @@ jobs:
           sudo fallocate -l 16G /swapfile_extra
           sudo chmod 600 /swapfile_extra
           sudo mkswap /swapfile_extra
-          sudo swapon /swapfile_extra
+          sudo swapon -p 10 /swapfile_extra
+          if [ -d /sys/module/zswap/parameters ]; then
+            echo zstd | sudo tee /sys/module/zswap/parameters/compressor || true
+            echo zsmalloc | sudo tee /sys/module/zswap/parameters/zpool || true
+            echo 45 | sudo tee /sys/module/zswap/parameters/max_pool_percent || true
+            echo Y | sudo tee /sys/module/zswap/parameters/enabled || true
+            grep . /sys/module/zswap/parameters/* || true
+          fi
+          if sudo modprobe zram 2>/dev/null; then
+            ZDEV="$(sudo zramctl --find --size 8G --algorithm zstd 2>/dev/null || sudo zramctl --find --size 8G 2>/dev/null || true)"
+            if [ -n "$ZDEV" ]; then
+              sudo mkswap "$ZDEV" && sudo swapon -p 100 "$ZDEV" || true
+            fi
+          fi
+          sudo sysctl -w vm.vfs_cache_pressure=200 vm.swappiness=60 || true
+          swapon --show
           free -h
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev lld lz4 pahole python3 rsync zip zstd gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+          sudo apt-get install -y bc bison build-essential curl flex git libelf-dev libssl-dev lld lz4 pahole python3 rsync zip zstd gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
 
       - name: Clone [Re]Shinomiya 5.10-ksun (SuSFS v2.4.0), integrate WaguriSU@main + SuSFS patch & Alchemist-LLVM 23
         run: |
@@ -135,7 +150,7 @@ jobs:
           # CONFIG_DEBUG_INFO_DWARF4 is not set
           EOF
           cd kernel
-          ./scripts/config --file out/.config -d DEBUG_INFO -d DEBUG_INFO_DWARF4
+          ./scripts/config --file out/.config -d DEBUG_INFO -d DEBUG_INFO_DWARF4 -d DEBUG_INFO_DWARF5 -d DEBUG_INFO_BTF -d DEBUG_INFO_REDUCED -d DEBUG_INFO_SPLIT
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
           grep -E "CONFIG_SCHED_BORE=|CONFIG_DEBUG_INFO|CONFIG_KSU=|CONFIG_KPM=|CONFIG_KSU_SUSFS|CONFIG_LTO_CLANG_FULL=" out/.config || true
           grep -q "^CONFIG_SCHED_BORE=y" out/.config
@@ -143,12 +158,17 @@ jobs:
       - name: Compile Image
         working-directory: kernel
         run: |
-          nice -n 10 make -j"$(nproc --all)" O=out ARCH=arm64 \
+          sync && echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null || true
+          ( while sleep 60; do echo "[heartbeat $(date -u +%H:%M:%S)] $(free -h | tr '\n' ' ')"; done ) &
+          HB_PID=$!
+          trap "kill $HB_PID 2>/dev/null || true" EXIT
+          nice -n 19 ionice -c 3 make -j"$(nproc --all)" O=out ARCH=arm64 \
             LLVM=1 LLVM_IAS=1 \
-            CC="ccache clang" \
+            CC=clang \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_COMPAT=arm-linux-gnueabi- \
             Image
+          kill $HB_PID 2>/dev/null || true
 
       - name: Package AnyKernel3 (GKI v4 split_boot/flash_boot, preserves ramdisk 100%)
         run: |
