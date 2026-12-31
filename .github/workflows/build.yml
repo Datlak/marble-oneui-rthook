@@ -25,9 +25,10 @@ jobs:
         run: |
           git clone --depth=1 -b 5.10-ksun https://github.com/nekoshirro/platform_kernel_xiaomi_marble.git kernel
           rm -rf kernel/KernelSU-Next kernel/drivers/kernelsu
-          git clone -b main https://github.com/tungtx57-pixel/WaguriSU.git kernel/KernelSU
+          git clone https://github.com/tungtx57-pixel/WaguriSU.git kernel/KernelSU
+          git -C kernel/KernelSU checkout bea2bea47ce43c2e216c372d64ef8d0cf26307c6
           ln -sf ../KernelSU/kernel kernel/drivers/kernelsu
-          curl -fsSL "https://gitlab.com/simonpunk/susfs4ksu/-/raw/gki-android12-5.10/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" -o 10_enable_susfs_for_ksu.patch
+          sha256sum 10_enable_susfs_for_ksu.patch
           python3 patch_waguri_susfs.py kernel/KernelSU 10_enable_susfs_for_ksu.patch
           python3 patch_bore_510.py kernel
           echo "WaguriSU commits: $(git -C kernel/KernelSU rev-list --count HEAD)"
