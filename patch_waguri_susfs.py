@@ -28,6 +28,7 @@ INIT_C_CONTENT = """#include <linux/export.h>
 #include <linux/rcupdate.h>
 #include <linux/sched.h>
 #include <linux/workqueue.h>
+#include <linux/jiffies.h>
 #include <linux/moduleparam.h>
 #include <linux/susfs.h>
 
@@ -108,6 +109,41 @@ module_param(spoof_release, charp, 0);
 static char *spoof_version = NULL;
 module_param(spoof_version, charp, 0);
 
+static int ksu_touch_boost_tries = 0;
+static struct delayed_work ksu_touch_boost_work;
+
+static void ksu_touch_boost_fn(struct work_struct *work)
+{
+    const struct cred *saved;
+    struct file *fp;
+    loff_t pos = 0;
+    ssize_t ret = -ENOENT;
+
+    if (!ksu_cred)
+        return;
+
+    saved = override_creds(ksu_cred);
+    fp = filp_open("/sys/class/touch/touch_dev/bump_sample_rate", O_WRONLY, 0);
+    if (!IS_ERR(fp)) {
+        ret = kernel_write(fp, "1\\n", 2, &pos);
+        filp_close(fp, NULL);
+    } else {
+        ret = PTR_ERR(fp);
+    }
+    revert_creds(saved);
+
+    if (ret > 0) {
+        pr_info("marble touch 480Hz bump_sample_rate=1 applied (ret=%zd)\\n", ret);
+        return;
+    }
+
+    if (++ksu_touch_boost_tries < 15) {
+        schedule_delayed_work(&ksu_touch_boost_work, msecs_to_jiffies(5000));
+    } else {
+        pr_warn("marble touch 480Hz bump_sample_rate write failed after 15 tries (last ret=%zd)\\n", ret);
+    }
+}
+
 int __init kernelsu_init(void)
 {
     int ret;
@@ -182,6 +218,9 @@ int __init kernelsu_init(void)
 
     ksu_file_wrapper_init();
 
+    INIT_DELAYED_WORK(&ksu_touch_boost_work, ksu_touch_boost_fn);
+    schedule_delayed_work(&ksu_touch_boost_work, msecs_to_jiffies(15000));
+
     return 0;
 }
 
@@ -218,6 +257,8 @@ void __exit kernelsu_exit(void)
     ksu_module_blacklist_exit();
 
     ksu_extension_exit();
+
+    cancel_delayed_work_sync(&ksu_touch_boost_work);
 
     put_cred(ksu_cred);
 }
@@ -543,9 +584,23 @@ def main() -> None:
     if KSUD_OLD_FUNC not in ksud_src:
         raise RuntimeError("KSUD_OLD_FUNC anchor not found in kernel/runtime/ksud_integration.c")
     ksud_src = ksud_src.replace(KSUD_OLD_FUNC, KSUD_NEW_FUNC, 1)
+
+    rc_old = (
+        '    "on property:sys.boot_completed=1\\n"\n'
+        '    "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- " KSUD_PATH " boot-completed\\n"'
+    )
+    rc_new = (
+        '    "on property:sys.boot_completed=1\\n"\n'
+        '    "    write /sys/class/touch/touch_dev/bump_sample_rate 1\\n"\n'
+        '    "    exec u:r:" KERNEL_SU_DOMAIN ":s0 root -- " KSUD_PATH " boot-completed\\n"'
+    )
+    if rc_old not in ksud_src:
+        raise RuntimeError("KERNEL_SU_RC boot_completed anchor not found in kernel/runtime/ksud_integration.c")
+    ksud_src = ksud_src.replace(rc_old, rc_new, 1)
+
     ksud_c.write_text(ksud_src, encoding="utf-8")
     (waguri / "kernel" / "runtime" / "ksud_integration.c.rej").unlink(missing_ok=True)
-    print("[+] Resolved kernel/runtime/ksud_integration.c")
+    print("[+] Resolved kernel/runtime/ksud_integration.c (+480Hz boot_completed rc hook)")
 
     # 4. Keep hook/arm64/patch_memory.o in kernel/Kbuild for WaguriSU feature/mount_hide.c
     kbuild = waguri / "kernel" / "Kbuild"
@@ -571,7 +626,9 @@ def main() -> None:
     assert "config KSU_SUSFS\n" in kcfg_src, "config KSU_SUSFS missing in Kconfig"
     assert "config KSU_SUSFS_PRIORITY_UID_FILTER" in kcfg_src, "PRIORITY_UID_FILTER missing in Kconfig"
     assert "hook/arm64/patch_memory.o" in kbuild.read_text(encoding="utf-8"), "patch_memory.o missing in Kbuild"
-    print("[+] All assertions passed (0 .rej, Kconfig SuSFS v2.4.0 present, patch_memory.o retained)")
+    assert "bump_sample_rate" in init_c.read_text(encoding="utf-8"), "bump_sample_rate missing in core/init.c"
+    assert "bump_sample_rate" in ksud_c.read_text(encoding="utf-8"), "bump_sample_rate missing in ksud_integration.c"
+    print("[+] All assertions passed (0 .rej, Kconfig SuSFS v2.4.0 present, patch_memory.o retained, dual 480Hz touch boost active)")
 
 
 if __name__ == "__main__":

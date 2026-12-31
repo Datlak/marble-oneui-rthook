@@ -1,4 +1,4 @@
-name: Build Marble 5.10 OneUI WaguriSU + SuSFS v2.4.0 + RTHook
+name: Build Marble 5.10 OneUI WaguriSU + SuSFS v2.4.0 + BORE 5.1.0 + 480Hz + RTHook
 
 on:
   workflow_dispatch:
@@ -29,6 +29,7 @@ jobs:
           ln -sf ../KernelSU/kernel kernel/drivers/kernelsu
           curl -fsSL "https://gitlab.com/simonpunk/susfs4ksu/-/raw/gki-android12-5.10/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" -o 10_enable_susfs_for_ksu.patch
           python3 patch_waguri_susfs.py kernel/KernelSU 10_enable_susfs_for_ksu.patch
+          python3 patch_bore_510.py kernel
           echo "WaguriSU commits: $(git -C kernel/KernelSU rev-list --count HEAD)"
           mkdir -p clang
           curl -fL "https://github.com/nekoshirro/Alchemist-LLVM/releases/download/lto-20261105/Alchemist-LLVM-23-20261105.tar.xz" -o clang.tar.xz
@@ -107,6 +108,7 @@ jobs:
           # CONFIG_ZRAM_DEF_COMP_LZ4 is not set
           CONFIG_ZRAM_DEF_COMP_ZSTDN_O=y
           CONFIG_KPROBES=y
+          CONFIG_SCHED_BORE=y
           CONFIG_KSU=y
           CONFIG_KSU_MANUAL_SU=y
           CONFIG_KPM=y
@@ -134,7 +136,8 @@ jobs:
           cd kernel
           ./scripts/config --file out/.config -d DEBUG_INFO -d DEBUG_INFO_DWARF4
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          grep -E "CONFIG_DEBUG_INFO|CONFIG_KSU=|CONFIG_KPM=|CONFIG_KSU_SUSFS|CONFIG_LTO_CLANG_FULL=" out/.config || true
+          grep -E "CONFIG_SCHED_BORE=|CONFIG_DEBUG_INFO|CONFIG_KSU=|CONFIG_KPM=|CONFIG_KSU_SUSFS|CONFIG_LTO_CLANG_FULL=" out/.config || true
+          grep -q "^CONFIG_SCHED_BORE=y" out/.config
 
       - name: Compile Image
         working-directory: kernel
@@ -154,7 +157,7 @@ jobs:
           cat << 'EOF' > ak3/anykernel.sh
           ### AnyKernel3 GKI Boot v4 Script (Marble OneUI)
           properties() { '
-          kernel.string=[Re]Shinomiya 5.10.276 OneUI WaguriSU + SuSFS v2.4.0 + KPM + RTHook
+          kernel.string=[Re]Shinomiya 5.10.276 OneUI WaguriSU + SuSFS v2.4.0 + BORE 5.1.0 + 480Hz + KPM + RTHook
           do.devicecheck=0
           do.modules=0
           do.systemless=0
@@ -173,12 +176,12 @@ jobs:
           flash_boot;
           EOF
           chmod 755 ak3/anykernel.sh
-          cd ak3 && zip -r9 "$GITHUB_WORKSPACE/Marble-OneUI-WaguriSU-SuSFS-RTHook-AK3.zip" .
+          cd ak3 && zip -r9 "$GITHUB_WORKSPACE/Marble-OneUI-WaguriSU-SuSFS-BORE-RTHook-AK3.zip" .
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Marble-OneUI-WaguriSU-SuSFS-RTHook-Kernel
+          name: Marble-OneUI-WaguriSU-SuSFS-BORE-RTHook-Kernel
           path: |
-            Marble-OneUI-WaguriSU-SuSFS-RTHook-AK3.zip
+            Marble-OneUI-WaguriSU-SuSFS-BORE-RTHook-AK3.zip
             kernel/out/arch/arm64/boot/Image
